@@ -27,6 +27,8 @@ type Server struct {
 	cache         pairingCache
 	readOnly      bool
 	labelsEnabled bool
+	// gate is set only on a read-only server with a send list (WithSendList).
+	gate *sendGate
 }
 
 // NewServer constructs an MCP server with all tools registered against the
@@ -40,27 +42,38 @@ func NewServer(c *client.Client, cache pairingCache, labelsEnabled bool) *Server
 	return newServer(c, cache, false, labelsEnabled)
 }
 
-// NewReadOnlyServer excludes tools that can mutate the WhatsApp account.
-func NewReadOnlyServer(c *client.Client, cache pairingCache, labelsEnabled bool) *Server {
-	return newServer(c, cache, true, labelsEnabled)
+// NewReadOnlyServer excludes tools that can mutate the WhatsApp account. With
+// WithSendList it also registers send_message and send_reply, gated by the list.
+func NewReadOnlyServer(c *client.Client, cache pairingCache, labelsEnabled bool, opts ...ServerOption) *Server {
+	return newServer(c, cache, true, labelsEnabled, opts...)
 }
 
-func newServer(c *client.Client, cache pairingCache, readOnly, labelsEnabled bool) *Server {
+const readOnlyInstructions = "This server is in read-only mode: tools cannot send messages or mutate the WhatsApp account. Downloads and history requests can still retrieve data and write the local cache. An explicit media download may ask your own phone to re-upload an expired attachment; it never notifies the sender or chat. Pairing remains an operator action through /pair."
+
+const sendListInstructions = " Exception: send_message and send_reply can send text to the direct chats on the operator's send list, and refuse every other recipient, groups included. No other tool sends."
+
+func newServer(c *client.Client, cache pairingCache, readOnly, labelsEnabled bool, opts ...ServerOption) *Server {
+	s := &Server{client: c, cache: cache, readOnly: readOnly, labelsEnabled: labelsEnabled}
+	for _, opt := range opts {
+		opt(s)
+	}
 	instructions := ""
 	if readOnly {
-		instructions = "This server is in read-only mode: tools cannot send messages or mutate the WhatsApp account. Downloads and history requests can still retrieve data and write the local cache. An explicit media download may ask your own phone to re-upload an expired attachment; it never notifies the sender or chat. Pairing remains an operator action through /pair."
+		instructions = readOnlyInstructions
+		if s.gate != nil {
+			instructions += sendListInstructions
+		}
 	}
-	mcpSrv := server.NewMCPServer(
+	s.mcp = server.NewMCPServer(
 		"whatsapp",
 		Version,
 		server.WithToolCapabilities(true),
 		server.WithInstructions(instructions),
 	)
-	s := &Server{client: c, mcp: mcpSrv, cache: cache, readOnly: readOnly, labelsEnabled: labelsEnabled}
 	s.registerTools()
 	if readOnly {
 		for name := range s.mcp.ListTools() {
-			if !readOnlyToolAccess[name] {
+			if !readOnlyToolAccess[name] && !(s.gate != nil && sendListToolAccess[name]) {
 				s.mcp.DeleteTools(name)
 			}
 		}

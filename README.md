@@ -21,6 +21,7 @@ What you can do with it:
 - Download media on demand, including recovery of expired links through your own phone.
 - Transcribe voice notes through a speech-to-text service you configure (opt-in).
 - Run with `serve -read-only` to exclude message-sending and account-mutation tools.
+- Add `-send-allowlist <file>` to a read-only daemon to let it send text to the direct chats on a list you control, and to no one else (see [Send list](#send-list)).
 
 There are 44 tools advertised by default. That count includes `transcribe_audio`, which needs a speech-to-text endpoint before it can work. Four optional, read-only WhatsApp Business label tools bring the total to 48. See [Tools](#tools) for the full reference and the [mode table](#tool-availability-by-mode).
 
@@ -107,7 +108,7 @@ Restart the client after changing its configuration.
 
 ### Command-line client
 
-`make cli` generates a command-line client for the read-only daemon with [mcporter](https://github.com/openclaw/mcporter), for scripts and agents that call commands rather than MCP. It has one command per tool a read-only daemon serves with default settings, such as `list-chats`, `list-messages`, `search-messages` and `get-message-context`. It has no command that sends, edits or deletes messages or changes a group. `request-sync` and `download-media` can still ask your phone for data and write to the local cache, as in read-only mode. The label tools are left out, because the daemon serves them only with `-enable-labels`. The client needs Node.js 24 or later.
+`make cli` generates a command-line client for the read-only daemon with [mcporter](https://github.com/openclaw/mcporter), for scripts and agents that call commands rather than MCP. It has one command per tool a read-only daemon with a send list serves with default settings, such as `list-chats`, `list-messages`, `search-messages` and `get-message-context`. It also has `send-message` and `send-reply`, which the daemon refuses for any chat that is not on its send list. It has no other command that sends, and none that edits or deletes messages or changes a group. `request-sync` and `download-media` can still ask your phone for data and write to the local cache, as in read-only mode. The label tools are left out, because the daemon serves them only with `-enable-labels`. The client needs Node.js 24 or later.
 
 ```bash
 make cli
@@ -120,7 +121,7 @@ node bin/whatsapp.mjs list-messages --help
 
 With `-o json` the client prints the tool's JSON. `list-messages` also needs `--format json`, because its default is text. A failed call exits with status 1 and prints the MCP result, with `isError` set to true. When a tool returns `null`, as `get_chat` does for a chat it has not cached, the client prints the MCP result as well.
 
-The client calls `http://127.0.0.1:8765/mcp`, the address it was generated against. To use another, set `WHATSAPP_MCP_ADDR` when you run `make cli`. `scripts/gen-cli.sh` reads the tools from a read-only daemon on an empty store. It always runs that daemon inside a new network namespace (`unshare -rn`), and refuses to start it if the namespace has any route off the machine, so generating the client never contacts WhatsApp. It ignores the daemon's other `WHATSAPP_MCP_*` settings, so the same tools give the same client. It writes `cli/whatsapp.ts`, which is checked in, and the bundle `bin/whatsapp.mjs`. When the tools change, for example after merging upstream, run `make cli` and commit `cli/whatsapp.ts`.
+The client calls `http://127.0.0.1:8765/mcp`, the address it was generated against. To use another, set `WHATSAPP_MCP_ADDR` when you run `make cli`. `scripts/gen-cli.sh` reads the tools from a read-only daemon on an empty store and an empty send list. It always runs that daemon inside a new network namespace (`unshare -rn`), and refuses to start it if the namespace has any route off the machine, so generating the client never contacts WhatsApp. It ignores the daemon's other `WHATSAPP_MCP_*` settings, so the same tools give the same client. It writes `cli/whatsapp.ts`, which is checked in, and the bundle `bin/whatsapp.mjs`. When the tools change, for example after merging upstream, run `make cli` and commit `cli/whatsapp.ts`.
 
 ### First queries
 
@@ -136,9 +137,11 @@ The default set is 44 tools grouped by purpose. `-enable-labels` adds four read-
 |---|---|---|
 | Full access (`serve`) | 44 tools | 48 tools |
 | Read-only (`serve -read-only`) | 15 tools | 19 tools |
+| Read-only with a send list (`serve -read-only -send-allowlist <file>`) | 17 tools | 21 tools |
 
 - `transcribe_audio` is always advertised in full-access mode but works only when `WHATSAPP_MCP_TRANSCRIBE_URL` is set. It is excluded from read-only mode because it uploads private audio to another service.
 - Read-only mode removes tools that send messages, mark messages read, publish presence or change the WhatsApp account. It also removes `is_on_whatsapp`, which asks WhatsApp about numbers outside the archive. It still allows network access, media downloads, history requests, writes to the local cache (including label syncs), MCP resources, and pairing on `/pair`. In every mode, the daemon asks your own phone to resend a message it cannot decrypt.
+- With a send list, read-only mode also registers `send_message` and `send_reply`, and no other send tool. See [Send list](#send-list).
 - In read-only mode the HTTP server serves only `/healthz`, `/readyz`, `/mcp`, `/pair`, `/pair/qr.png` and `/pair/code`, and answers 403 on every other path. `/pair/reset` therefore cannot unlink the device, and the paired page hides its "Force re-pair" button.
 - Read-only mode is not a network-isolation mode: cached queries work while disconnected, but live operations need a connection. A client can still read any cached data.
 
@@ -259,7 +262,8 @@ Global flags go **before** the subcommand: `./bin/whatsapp-mcp -store /path/to/s
 
 - `-addr host:port` (env `WHATSAPP_MCP_ADDR`, default `127.0.0.1:8765`).
 - `-allow-remote`: bind a non-loopback address. Requires `WHATSAPP_MCP_TOKEN`, a bearer token for `/mcp` and `/pair/*`; `serve` exits without it. The flag enables the bind but does not configure TLS. When exposing the daemon beyond loopback, use an HTTPS reverse proxy and keep the daemon's upstream on loopback HTTP.
-- `-read-only` (env `WHATSAPP_MCP_READ_ONLY=1`): see [Tool availability by mode](#tool-availability-by-mode). `get_status` reports `read_only`, and MCP instructions report the mode. `-read-only=false` overrides an enabled environment setting; invalid environment values stop startup rather than silently enabling mutation tools.
+- `-read-only` (env `WHATSAPP_MCP_READ_ONLY=1`): see [Tool availability by mode](#tool-availability-by-mode). `get_status` reports `read_only` and `send_allowlist`, and MCP instructions report the mode. `-read-only=false` overrides an enabled environment setting; invalid environment values stop startup rather than silently enabling mutation tools.
+- `-send-allowlist <file>` (env `WHATSAPP_MCP_SEND_ALLOWLIST`): requires `-read-only`; `serve` exits with a usage error without it. See [Send list](#send-list).
 - `-enable-labels` (env `WHATSAPP_MCP_LABELS=1`, default off): enable WhatsApp Business label event capture, one-time initial sync, and four read-only label tools. The flag is set before connecting; it is not changed during a live sync.
 - `-full-history` (env `WHATSAPP_MCP_FULL_HISTORY`): ask for a full history sync when pairing through `/pair`. Also accepted by `login` (see [Full history at pairing](#full-history-at-pairing)).
 
@@ -283,6 +287,29 @@ For an archive or summarisation client, start with the explicit read-only mode:
 ```bash
 ./bin/whatsapp-mcp serve -read-only
 ```
+
+## Send list
+
+A read-only daemon can still answer chats for you, but only for the people on a list you control. Start it with `-send-allowlist <file>` (or `WHATSAPP_MCP_SEND_ALLOWLIST`) and `-read-only`. It then registers `send_message` and `send_reply` and nothing else that sends. Without `-read-only`, `serve` exits with a usage error, because a full-access daemon already sends anywhere.
+
+```bash
+./bin/whatsapp-mcp serve -read-only -send-allowlist /var/lib/whatsapp/send-list.json
+```
+
+The file is JSON, and the program that owns it should replace it atomically:
+
+```json
+{"contacts":[{"name":"Ali","jid":"34600111222@s.whatsapp.net","added":"2026-12-04"}]}
+```
+
+The daemon reads only each entry's `jid` and ignores other fields. Every `jid` must be `<digits>@s.whatsapp.net`: this version allows direct chats only, and a `@g.us` group, a `@lid` or a device-suffixed entry makes the whole file invalid.
+
+- The daemon re-reads the file on every send, with no cache, so an edit takes effect without a restart.
+- A missing, unreadable or invalid file refuses every send. The error names the problem and never quotes the file.
+- The check runs before any network call. `send_message` checks its `recipient` and `send_reply` checks its `chat_jid`. A group is always refused. A `@lid` chat is allowed only when the device's verified LID-to-phone mapping gives a listed phone JID.
+- A refused send returns a tool error saying the recipient is not on the send list.
+- Each attempt is logged to stderr with the tool, the destination JID, whether it was allowed or refused, and the message ID on success. The message text is never logged.
+- `get_status` reports `"send_allowlist": true`.
 
 ## Sending and receiving files
 

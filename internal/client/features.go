@@ -222,6 +222,17 @@ func verifiedLIDForReactionPN(ctx context.Context, lids wmstore.LIDStore, phone 
 	return lid.ToNonAD(), nil
 }
 
+// VerifiedPNForLID returns the phone JID that the device's LID map pairs with
+// lid, checked in both directions. It errors when the map holds no pairing, so
+// a caller that needs the person behind a LID can refuse instead of guessing.
+func (c *Client) VerifiedPNForLID(ctx context.Context, lid types.JID) (types.JID, error) {
+	var lids wmstore.LIDStore
+	if wa := c.waClient(); wa != nil && wa.Store != nil {
+		lids = wa.Store.LIDs
+	}
+	return verifiedPNForReactionLID(ctx, lids, lid)
+}
+
 func verifiedPNForReactionLID(ctx context.Context, lids wmstore.LIDStore, lid types.JID) (types.JID, error) {
 	if lids == nil {
 		return types.EmptyJID, errors.New("LID mapping store is unavailable")
@@ -276,21 +287,22 @@ func (c *Client) SendReaction(ctx context.Context, chatJID, messageID, senderJID
 }
 
 // SendReply sends a text reply that quotes targetMessageID from chatJID. Like
-// Send, it goes through the send rate limiter and caches the sent message.
-func (c *Client) SendReply(ctx context.Context, chatJID, targetMessageID, targetSenderJID, body string) error {
+// Send, it goes through the send rate limiter and caches the sent message. It
+// returns the WhatsApp message ID of the reply.
+func (c *Client) SendReply(ctx context.Context, chatJID, targetMessageID, targetSenderJID, body string) (string, error) {
 	if !c.isConnected() {
-		return errors.New("not connected to WhatsApp")
+		return "", errors.New("not connected to WhatsApp")
 	}
 	chat, err := parseRecipient(chatJID)
 	if err != nil {
-		return fmt.Errorf("invalid chat JID: %w", err)
+		return "", fmt.Errorf("invalid chat JID: %w", err)
 	}
 
 	participant := ""
 	if targetSenderJID != "" {
 		sender, err := parseRecipient(targetSenderJID)
 		if err != nil {
-			return fmt.Errorf("invalid target sender JID: %w", err)
+			return "", fmt.Errorf("invalid target sender JID: %w", err)
 		}
 		// ContextInfo.Participant expects a JID string for group quotes.
 		participant = sender.ToNonAD().String()
@@ -313,12 +325,12 @@ func (c *Client) SendReply(ctx context.Context, chatJID, targetMessageID, target
 
 	resp, err := c.sendMessage(ctx, chat, msg)
 	if err != nil {
-		return fmt.Errorf("send reply: %w", err)
+		return "", fmt.Errorf("send reply: %w", err)
 	}
 	// Cache the reply like Send does. The cache has no column for the quote,
 	// so the row holds the text only.
 	c.persistSent(ctx, chat, resp.ID, body, "", msg)
-	return nil
+	return string(resp.ID), nil
 }
 
 // EditMessage edits a previously-sent message. The new body becomes the new

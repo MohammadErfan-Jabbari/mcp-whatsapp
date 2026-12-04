@@ -299,7 +299,7 @@ func (s *Server) registerIsOnWhatsApp() {
 
 func (s *Server) registerGetStatus() {
 	tool := mcp.NewTool("get_status",
-		mcp.WithDescription("Report the WhatsApp connection state and its transition time, paired account, and read-only mode. Read-only with no side effects; use when other tools fail with auth or connection errors. Returns `{connected, paired, connection_state, connection_state_since, read_only, own_jid?, own_phone?, hint?}`; `hint` gives the pairing UI when unpaired."),
+		mcp.WithDescription("Report the WhatsApp connection state and its transition time, paired account, read-only mode, and whether a send list lets a read-only server send. Read-only with no side effects; use when other tools fail with auth or connection errors. Returns `{connected, paired, connection_state, connection_state_since, read_only, send_allowlist, own_jid?, own_phone?, hint?}`; `hint` gives the pairing UI when unpaired."),
 		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDestructiveHintAnnotation(false),
 		mcp.WithIdempotentHintAnnotation(true),
@@ -307,8 +307,9 @@ func (s *Server) registerGetStatus() {
 	)
 	s.mcp.AddTool(tool, func(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		status := map[string]any{
-			"connected": s.client.IsConnected(),
-			"read_only": s.readOnly,
+			"connected":      s.client.IsConnected(),
+			"read_only":      s.readOnly,
+			"send_allowlist": s.gate != nil,
 		}
 		connection := s.client.ConnectionStatus()
 		status["connection_state"] = connection.State
