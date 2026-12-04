@@ -47,8 +47,13 @@ func (s *Server) registerSendMessage() {
 		if a.Recipient == "" {
 			return mcp.NewToolResultError("recipient must be provided"), nil
 		}
+		ticket, refused := s.gateSend(ctx, "send_message", normalizeRecipientToChatJID(a.Recipient))
+		if refused != nil {
+			return refused, nil
+		}
 		ctx = withRateLimitOverride(ctx, req)
 		r := s.client.Send(ctx, a.Recipient, a.Message)
+		ticket.done(r.ID, r.Success)
 		s.maybeMarkChatRead(ctx, r, a.Recipient, a.MarkChatRead)
 		return resultJSON(r)
 	}))
@@ -198,8 +203,14 @@ func (s *Server) registerSendReply() {
 		mcp.WithOpenWorldHintAnnotation(true),
 	)
 	s.mcp.AddTool(tool, mcp.NewTypedToolHandler(func(ctx context.Context, req mcp.CallToolRequest, a sendReplyArgs) (*mcp.CallToolResult, error) {
+		ticket, refused := s.gateSend(ctx, "send_reply", normalizeRecipientToChatJID(a.ChatJID))
+		if refused != nil {
+			return refused, nil
+		}
 		ctx = withRateLimitOverride(ctx, req)
-		if err := s.client.SendReply(ctx, a.ChatJID, a.TargetMessageID, a.TargetSenderJID, a.Body); err != nil {
+		id, err := s.client.SendReply(ctx, a.ChatJID, a.TargetMessageID, a.TargetSenderJID, a.Body)
+		ticket.done(id, err == nil)
+		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		return mcp.NewToolResultText("Reply sent"), nil

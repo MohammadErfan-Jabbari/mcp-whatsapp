@@ -27,6 +27,7 @@ func runServe(storeDir string, redactor *security.Redactor, args []string) int {
 		readOnly      bool
 		labelsEnabled bool
 	)
+	sendAllowlist := os.Getenv("WHATSAPP_MCP_SEND_ALLOWLIST")
 	if value := os.Getenv("WHATSAPP_MCP_READ_ONLY"); value != "" {
 		var err error
 		readOnly, err = strconv.ParseBool(value)
@@ -49,8 +50,13 @@ func runServe(storeDir string, redactor *security.Redactor, args []string) int {
 	fs.BoolVar(&allowRemote, "allow-remote", false, "allow binding to a non-loopback address")
 	fullHistoryFlag := registerFullHistory(fs)
 	fs.BoolVar(&readOnly, "read-only", readOnly, "exclude tools that send or mutate WhatsApp (env WHATSAPP_MCP_READ_ONLY)")
+	fs.StringVar(&sendAllowlist, "send-allowlist", sendAllowlist, "with -read-only, also serve send_message and send_reply to the direct chats listed in this JSON file, re-read on every send (env WHATSAPP_MCP_SEND_ALLOWLIST)")
 	fs.BoolVar(&labelsEnabled, "enable-labels", labelsEnabled, "enable WhatsApp Business label sync and tools (env WHATSAPP_MCP_LABELS)")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if sendAllowlist != "" && !readOnly {
+		fmt.Fprintln(os.Stderr, "serve: -send-allowlist (or WHATSAPP_MCP_SEND_ALLOWLIST) requires -read-only; a full-access server already sends to anyone")
 		return 2
 	}
 	fullHistory, fullHistoryErr := resolveFullHistory(fs, *fullHistoryFlag, os.Getenv)
@@ -136,8 +142,15 @@ func runServe(storeDir string, redactor *security.Redactor, args []string) int {
 
 	var mcpServer *mcpsrv.Server
 	if readOnly {
-		mcpServer = mcpsrv.NewReadOnlyServer(c, d.Cache(), labelsEnabled)
+		var opts []mcpsrv.ServerOption
+		if sendAllowlist != "" {
+			opts = append(opts, mcpsrv.WithSendList(sendAllowlist))
+		}
+		mcpServer = mcpsrv.NewReadOnlyServer(c, d.Cache(), labelsEnabled, opts...)
 		fmt.Fprintln(os.Stderr, "read-only mode: WhatsApp mutation tools and /pair/reset are disabled; pairing stays available to the operator")
+		if sendAllowlist != "" {
+			fmt.Fprintf(os.Stderr, "send list: send_message and send_reply may send to the direct chats listed in %s, and refuse every other recipient\n", sendAllowlist)
+		}
 	} else {
 		mcpServer = mcpsrv.NewServer(c, d.Cache(), labelsEnabled)
 	}

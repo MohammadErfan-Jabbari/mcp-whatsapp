@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -86,6 +88,66 @@ func TestHTTP_ReadOnlyMode(t *testing.T) {
 				t.Fatalf("read-only chat query failed: %s", result.Text)
 			}
 		})
+	}
+}
+
+// A read-only daemon with a send list refuses a recipient that is not on the
+// list before it touches the network, admits one that is, and follows edits to
+// the file without a restart. The daemon is unpaired, so an admitted send ends
+// at "Not connected to WhatsApp".
+func TestHTTP_SendList(t *testing.T) {
+	const listed, unlisted = "34600111222@s.whatsapp.net", "34600999888@s.whatsapp.net"
+	path := filepath.Join(t.TempDir(), "send-list.json")
+	write := func(jids ...string) {
+		t.Helper()
+		var entries []map[string]string
+		for _, j := range jids {
+			entries = append(entries, map[string]string{"jid": j})
+		}
+		raw, err := json.Marshal(map[string]any{"contacts": entries})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(listed)
+
+	t.Setenv("WHATSAPP_MCP_READ_ONLY", "")
+	h := newHarness(t, "-read-only", "-send-allowlist", path)
+	h.initializeMCP()
+
+	var status struct {
+		ReadOnly      bool `json:"read_only"`
+		SendAllowlist bool `json:"send_allowlist"`
+	}
+	if err := json.Unmarshal([]byte(h.callTool("get_status", map[string]any{}).Text), &status); err != nil || !status.ReadOnly || !status.SendAllowlist {
+		t.Fatalf("get_status = %+v (%v), want read_only and send_allowlist", status, err)
+	}
+
+	send := func(to string) toolResult {
+		return h.callTool("send_message", map[string]any{"recipient": to, "message": "hi"})
+	}
+	const refusal = "recipient is not on the send list"
+	if res := send(unlisted); !res.IsError || res.Text != refusal {
+		t.Fatalf("unlisted recipient: %+v, want %q", res, refusal)
+	}
+	if res := h.callTool("send_reply", map[string]any{"chat_jid": "120363000000000000@g.us", "target_message_id": "a1", "body": "hi"}); !res.IsError || res.Text != refusal {
+		t.Fatalf("group reply: %+v, want %q", res, refusal)
+	}
+	if res := send(listed); res.IsError || !strings.Contains(res.Text, "Not connected") {
+		t.Fatalf("listed recipient: %+v, want the unpaired daemon's answer", res)
+	}
+	write(unlisted)
+	if res := send(listed); !res.IsError || res.Text != refusal {
+		t.Fatalf("recipient removed from the list: %+v, want %q", res, refusal)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if res := send(unlisted); !res.IsError || !strings.HasPrefix(res.Text, "send refused: send list file not found") {
+		t.Fatalf("missing list file: %+v", res)
 	}
 }
 

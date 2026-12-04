@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generates the command-line client for the read-only daemon.
+# Generates the command-line client for the read-only daemon with a send list.
 #
 # mcporter (openclaw/mcporter, pinned in cli/package.json) reads the tool list
 # from a running daemon and writes two files:
@@ -10,13 +10,16 @@
 #
 # The client embeds the daemon URL, http://127.0.0.1:8765/mcp by default; set
 # WHATSAPP_MCP_ADDR to embed another host and port. It holds the tools a
-# read-only daemon serves with default settings: no send or group commands, and
-# no label commands, which need -enable-labels.
+# read-only daemon serves with a send list and default settings: send-message
+# and send-reply, which the daemon refuses for any chat not on its send list,
+# but no other send or group commands, and no label commands, which need
+# -enable-labels.
 #
-# The script runs the daemon on an empty store, which would dial WhatsApp to
-# pair. So it always re-runs itself inside a new network namespace
-# (unshare -rn), and there refuses to start the daemon while any route leads off
-# the machine. If unshare fails, it exits before the daemon starts.
+# The script runs the daemon on an empty store and an empty send list. The
+# daemon would dial WhatsApp to pair. So the script always re-runs itself inside
+# a new network namespace (unshare -rn), and there refuses to start the daemon
+# while any route leads off the machine. If unshare fails, it exits before the
+# daemon starts.
 #
 # Usage: scripts/gen-cli.sh [path/to/whatsapp-mcp]
 set -euo pipefail
@@ -62,7 +65,9 @@ if curl -s -o /dev/null "http://$addr/healthz"; then
 fi
 
 store=$(mktemp -d)
-"$bin" -store "$store" serve -read-only -addr "$addr" >"$store/serve.log" 2>&1 &
+# An empty send list: the daemon registers the two send tools and sends nothing.
+echo '{"contacts":[]}' >"$store/send-list.json"
+"$bin" -store "$store" serve -read-only -send-allowlist "$store/send-list.json" -addr "$addr" >"$store/serve.log" 2>&1 &
 daemon=$!
 trap 'kill "$daemon" 2>/dev/null; wait "$daemon" 2>/dev/null; rm -rf "$store"' EXIT
 

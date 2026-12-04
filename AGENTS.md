@@ -11,6 +11,7 @@ internal/daemon/        HTTP server, pairing state machine, /pair endpoint
 internal/mcp/           mark3labs/mcp-go v1 server + tool registrations
 internal/media/         OGG analysis + ffmpeg shell-out
 internal/security/      path allowlisting, filename sanitisation, log redaction
+internal/sendlist/      parser for the send list file (read-only daemon send gate)
 internal/store/         SQLite cache + queries + LID resolution + formatters
 scripts/mdtest-parity.sh  whatsmeow API drift canary
 ```
@@ -23,7 +24,7 @@ Data lives under `./store/` (override with `-store DIR`): `messages.db`, `whatsa
 - `serve` starts the HTTP daemon on `127.0.0.1:<port>`, tracks events, serves MCP at `/mcp`, and hosts the pairing UI at `/pair`. It holds `store/.lock` while running and is mutually exclusive with another `serve` instance using the same store directory. A failed first connection does not stop it: `Server.Run` in `internal/daemon/server.go` logs the error and keeps serving, and the daemon connects with `ConnectOpts.RetryInBackground` (whatsmeow's `InitialAutoReconnect`), so a paired device retries a network error in the background. `login` leaves it off and reports the error.
 - `smoke` boot-tests without connecting to WhatsApp.
 
-`serve -read-only` (env `WHATSAPP_MCP_READ_ONLY=1`) excludes WhatsApp mutation tools at registration; direct calls to removed tools are rejected. Downloads and history requests remain available. The daemon also answers 403 on every HTTP path outside `readOnlyRoutes` in `internal/daemon/server.go`, so `/pair/reset` is refused while pairing stays available; add a route there only if it cannot send to WhatsApp or unlink the device. When adding a tool, classify it explicitly in `internal/mcp/tools.go`; tests require every registered tool to have a reviewed classification.
+`serve -read-only` (env `WHATSAPP_MCP_READ_ONLY=1`) excludes WhatsApp mutation tools at registration; direct calls to removed tools are rejected. Downloads and history requests remain available. With `-send-allowlist <file>` (env `WHATSAPP_MCP_SEND_ALLOWLIST`, valid only with `-read-only`) the read-only server also registers `send_message` and `send_reply`, gated in `internal/mcp/sendgate.go` by the list that `internal/sendlist` parses: direct phone JIDs only, a LID admitted through the verified LID-to-phone mapping, groups always refused, the file re-read on every send, and a missing or invalid file refusing every send. `readOnlyToolAccess` keeps both tools false; `sendListToolAccess` admits them. The daemon also answers 403 on every HTTP path outside `readOnlyRoutes` in `internal/daemon/server.go`, so `/pair/reset` is refused while pairing stays available; add a route there only if it cannot send to WhatsApp or unlink the device. When adding a tool, classify it explicitly in `internal/mcp/tools.go`; tests require every registered tool to have a reviewed classification.
 
 ## Testing
 
@@ -37,7 +38,7 @@ make vet           # go vet
 make lint          # go vet and verify gofmt
 ```
 
-`make cli` runs `scripts/gen-cli.sh`, which starts a read-only daemon on an empty store and has mcporter (pinned in `cli/package.json`) generate the client from its tools. The daemon would dial WhatsApp to pair, so the script always re-runs itself inside `unshare -rn` and exits there if any route leads off the machine. After a change to the read-only tools, including an upstream merge, run `make cli` and commit `cli/whatsapp.ts`. `make e2e` starts daemons on empty stores in the current network namespace, so run it inside `unshare -rn` too. Both targets need `cli/node_modules`, which `npm ci --prefix cli` installs and which needs the network, so on a fresh checkout run that first, outside the namespace.
+`make cli` runs `scripts/gen-cli.sh`, which starts a read-only daemon with an empty send list on an empty store and has mcporter (pinned in `cli/package.json`) generate the client from its tools. The daemon would dial WhatsApp to pair, so the script always re-runs itself inside `unshare -rn` and exits there if any route leads off the machine. After a change to the read-only tools, including an upstream merge, run `make cli` and commit `cli/whatsapp.ts`. `make e2e` starts daemons on empty stores in the current network namespace, so run it inside `unshare -rn` too. Both targets need `cli/node_modules`, which `npm ci --prefix cli` installs and which needs the network, so on a fresh checkout run that first, outside the namespace.
 
 The Makefile passes `-tags sqlite_fts5` to every build, vet and test. Pass it yourself when you call `go test` or `go build` directly: without it the store cannot open (see feature 14).
 
@@ -55,7 +56,7 @@ make upgrade-check
 
 ## Feature implementation map
 
-The MCP tool surface has 44 tools by default and 48 when the four WhatsApp Business label tools are enabled with `serve -enable-labels` or `WHATSAPP_MCP_LABELS=1`. Read-only mode exposes 15 tools by default or 19 when labels are enabled; `is_on_whatsapp` is excluded because it queries numbers outside the archive. The label tools are read-only; transcription is excluded from read-only mode because it uploads private audio to another service.
+The MCP tool surface has 44 tools by default and 48 when the four WhatsApp Business label tools are enabled with `serve -enable-labels` or `WHATSAPP_MCP_LABELS=1`. Read-only mode exposes 15 tools by default or 19 when labels are enabled, plus `send_message` and `send_reply` with a send list; `is_on_whatsapp` is excluded because it queries numbers outside the archive. The label tools are read-only; transcription is excluded from read-only mode because it uploads private audio to another service.
 
 1. **LID resolution** — `internal/store/lid.go` normalises `@lid` JIDs to real phone numbers via `whatsmeow_lid_map`.
 2. **Sent-message storage** — `internal/client/send.go` persists outgoing messages after `SendMessage` returns.

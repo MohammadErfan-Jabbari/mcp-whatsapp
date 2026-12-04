@@ -61,10 +61,10 @@ func TestSendReply_GoesThroughRateLimiter(t *testing.T) {
 	ctx := context.Background()
 	const chat = "447700000001@s.whatsapp.net"
 
-	if err := c.SendReply(ctx, chat, "a1", "", "first"); err != nil {
+	if _, err := c.SendReply(ctx, chat, "a1", "", "first"); err != nil {
 		t.Fatalf("first reply: %v", err)
 	}
-	err := c.SendReply(ctx, chat, "a1", "", "second")
+	_, err := c.SendReply(ctx, chat, "a1", "", "second")
 	if err == nil || !strings.Contains(err.Error(), "rate limited") {
 		t.Fatalf("second reply within the send interval: err = %v, want rate limited", err)
 	}
@@ -73,7 +73,7 @@ func TestSendReply_GoesThroughRateLimiter(t *testing.T) {
 	}
 
 	// The operator override (X-Rate-Limit-Override) still bypasses it.
-	if err := c.SendReply(ratelimit.WithBypass(ctx), chat, "a1", "", "third"); err != nil {
+	if _, err := c.SendReply(ratelimit.WithBypass(ctx), chat, "a1", "", "third"); err != nil {
 		t.Fatalf("reply with the override: %v", err)
 	}
 }
@@ -82,8 +82,12 @@ func TestSendReply_StoresSentReply(t *testing.T) {
 	c, _ := newOfflinePairedClient(t, nil)
 	ctx := context.Background()
 
-	if err := c.SendReply(ctx, "447700000001@s.whatsapp.net", "a1", "", "see you then"); err != nil {
+	id, err := c.SendReply(ctx, "447700000001@s.whatsapp.net", "a1", "", "see you then")
+	if err != nil {
 		t.Fatalf("SendReply: %v", err)
+	}
+	if id != "SENT-1" {
+		t.Errorf("SendReply ID = %q, want SENT-1", id)
 	}
 	got, err := c.store.GetMessageContext(ctx, "SENT-1", 1, 1)
 	if err != nil {
@@ -98,7 +102,7 @@ func TestSendReply_StoresSentReply(t *testing.T) {
 func TestSendReply_AcceptsBarePhoneDigits(t *testing.T) {
 	c, sent := newOfflinePairedClient(t, nil)
 
-	if err := c.SendReply(context.Background(), "447700000001", "a1", "+447700900002", "ok"); err != nil {
+	if _, err := c.SendReply(context.Background(), "447700000001", "a1", "+447700900002", "ok"); err != nil {
 		t.Fatalf("SendReply: %v", err)
 	}
 	if len(*sent) != 1 {
@@ -121,11 +125,11 @@ func TestSendReply_RejectsMalformedChat(t *testing.T) {
 	c, sent := newOfflinePairedClient(t, ratelimit.New(ratelimit.DefaultConfig()))
 	ctx := context.Background()
 
-	err := c.SendReply(ctx, "447 700 000001", "a1", "", "hi")
+	_, err := c.SendReply(ctx, "447 700 000001", "a1", "", "hi")
 	if err == nil || !strings.Contains(err.Error(), "invalid chat JID") {
 		t.Fatalf("err = %v, want invalid chat JID", err)
 	}
-	if err := c.SendReply(ctx, "447700000001", "a1", "", "hi"); err != nil {
+	if _, err := c.SendReply(ctx, "447700000001", "a1", "", "hi"); err != nil {
 		t.Fatalf("valid reply after a rejected one: %v", err)
 	}
 	if len(*sent) != 1 {
@@ -351,7 +355,8 @@ func TestSendReaction_InferredOwnGroupMessageKeepsFromMe(t *testing.T) {
 func TestSendReplyAndReaction_NotConnected(t *testing.T) {
 	c, sent := newOfflinePairedClient(t, nil)
 	c.isConnected = c.wa.IsConnected // never connected
-	assertNotConnected(t, c.SendReply(context.Background(), "447700000001", "a1", "", "hi"))
+	_, replyErr := c.SendReply(context.Background(), "447700000001", "a1", "", "hi")
+	assertNotConnected(t, replyErr)
 	assertNotConnected(t, c.SendReaction(context.Background(), "447700000001", "a1", "", "👍"))
 	if len(*sent) != 0 {
 		t.Fatalf("sent %d messages while not connected, want 0", len(*sent))
@@ -430,5 +435,23 @@ func TestSendContactCard_GoesThroughRateLimiter(t *testing.T) {
 	})
 	if got := (*sent)[0].msg.GetContactMessage().GetDisplayName(); got != "Alex Example" {
 		t.Errorf("contact card display name = %q, want %q", got, "Alex Example")
+	}
+}
+
+func TestVerifiedPNForLID_UsesTheDeviceLIDMap(t *testing.T) {
+	c, _ := newOfflinePairedClient(t, nil)
+	ctx := context.Background()
+	lid := types.NewJID("123456789012345", types.HiddenUserServer)
+	pn := types.NewJID("447700000001", types.DefaultUserServer)
+
+	if _, err := c.VerifiedPNForLID(ctx, lid); err == nil {
+		t.Fatal("an unmapped LID must not resolve")
+	}
+	if err := c.wa.Store.LIDs.PutLIDMapping(ctx, lid, pn); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.VerifiedPNForLID(ctx, types.JID{User: lid.User, Device: 2, Server: lid.Server})
+	if err != nil || got != pn {
+		t.Fatalf("VerifiedPNForLID = %v, %v; want %v", got, err, pn)
 	}
 }
