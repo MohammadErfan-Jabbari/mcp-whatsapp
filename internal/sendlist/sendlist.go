@@ -1,10 +1,11 @@
-// Package sendlist reads the send list: the file that names the only direct
-// chats a read-only daemon may send to.
+// Package sendlist reads the send list: the file that names the only chats, direct
+// or group, a read-only daemon may send to.
 //
 // Another program owns the file and replaces it atomically. Its shape is
 //
 //	{"contacts":[{"name":"Ali","jid":"34600111222@s.whatsapp.net","added":"2026-12-04"}]}
 //
+// An entry is a phone, digits then @s.whatsapp.net, or a group, digits then @g.us.
 // Load reads only each entry's jid and ignores every other field. It parses the
 // file into a Set at this boundary, so code that holds a Set never sees a raw
 // string. Errors name the problem and never quote the file.
@@ -24,21 +25,22 @@ import (
 // maxFileBytes bounds the read, so a wrong path cannot pull a huge file into memory.
 const maxFileBytes = 4 << 20
 
-// Set holds the phone JIDs on the send list. Only Load and Parse build one, and
-// they admit user JIDs on s.whatsapp.net alone, so a Set never holds a group,
-// a LID or a device-specific address. The zero Set is empty.
+// Set holds the phone and group JIDs on the send list. Only Load and Parse build
+// one, and they admit user JIDs on s.whatsapp.net and group JIDs on g.us alone,
+// so a Set never holds a LID, a legacy dashed group id or a device-specific
+// address. The zero Set is empty.
 type Set struct {
 	jids map[types.JID]struct{}
 }
 
-// Contains reports whether the phone JID is on the list. Device and agent
-// suffixes are ignored. A JID on another server is never on the list.
+// Contains reports whether the phone or group JID is on the list. Device and
+// agent suffixes are ignored. A JID on another server is never on the list.
 func (s Set) Contains(jid types.JID) bool {
 	_, ok := s.jids[jid.ToNonAD()]
 	return ok
 }
 
-// Len returns the number of distinct JIDs.
+// Len returns the number of distinct JIDs, phones and groups together.
 func (s Set) Len() int { return len(s.jids) }
 
 // Load reads and parses the file at path. A missing, unreadable or invalid
@@ -82,20 +84,22 @@ func Parse(raw []byte) (Set, error) {
 	}
 	set := Set{jids: make(map[types.JID]struct{}, len(*doc.Contacts))}
 	for i, c := range *doc.Contacts {
-		jid, ok := parsePhoneJID(c.JID)
+		jid, ok := parseListJID(c.JID)
 		if !ok {
-			return Set{}, fmt.Errorf("send list entry %d does not have a user jid on s.whatsapp.net", i+1)
+			return Set{}, fmt.Errorf("send list entry %d is not a phone jid on s.whatsapp.net or a group jid on g.us", i+1)
 		}
 		set.jids[jid] = struct{}{}
 	}
 	return set, nil
 }
 
-// parsePhoneJID accepts digits@s.whatsapp.net and nothing else: no device or
-// agent suffix, no other server.
-func parsePhoneJID(s string) (types.JID, bool) {
+// parseListJID accepts digits@s.whatsapp.net and, for a group, a digit string of
+// 10 to 25 digits with no leading zero, then @g.us. It refuses a device or agent
+// suffix, a legacy <phone>-<time>@g.us id and every other server. It matches
+// the shapes oikos writes.
+func parseListJID(s string) (types.JID, bool) {
 	jid, err := types.ParseJID(s)
-	if err != nil || jid.Server != types.DefaultUserServer {
+	if err != nil || (jid.Server != types.DefaultUserServer && jid.Server != types.GroupServer) {
 		return types.EmptyJID, false
 	}
 	if jid.User == "" || jid.Device != 0 || jid.RawAgent != 0 || jid.Integrator != 0 {
@@ -105,6 +109,9 @@ func parsePhoneJID(s string) (types.JID, bool) {
 		if r < '0' || r > '9' {
 			return types.EmptyJID, false
 		}
+	}
+	if jid.Server == types.GroupServer && (len(jid.User) < 10 || len(jid.User) > 25 || jid.User[0] == '0') {
+		return types.EmptyJID, false
 	}
 	return jid, true
 }

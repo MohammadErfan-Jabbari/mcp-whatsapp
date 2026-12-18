@@ -21,7 +21,7 @@ What you can do with it:
 - Download media on demand, including recovery of expired links through your own phone.
 - Transcribe voice notes through a speech-to-text service you configure (opt-in).
 - Run with `serve -read-only` to exclude message-sending and account-mutation tools.
-- Add `-send-allowlist <file>` to a read-only daemon to let it send text to the direct chats on a list you control, and to no one else (see [Send list](#send-list)).
+- Add `-send-allowlist <file>` to a read-only daemon to let it send text to the direct chats and groups on a list you control, and to no one else (see [Send list](#send-list)).
 
 There are 44 tools advertised by default. That count includes `transcribe_audio`, which needs a speech-to-text endpoint before it can work. Four optional, read-only WhatsApp Business label tools bring the total to 48. See [Tools](#tools) for the full reference and the [mode table](#tool-availability-by-mode).
 
@@ -302,11 +302,11 @@ The file is JSON, and the program that owns it should replace it atomically:
 {"contacts":[{"name":"Ali","jid":"34600111222@s.whatsapp.net","added":"2026-12-04"}]}
 ```
 
-The daemon reads only each entry's `jid` and ignores other fields. Every `jid` must be `<digits>@s.whatsapp.net`: this version allows direct chats only, and a `@g.us` group, a `@lid` or a device-suffixed entry makes the whole file invalid.
+The daemon reads only each entry's `jid` and ignores other fields. Every `jid` must be `<digits>@s.whatsapp.net` for a direct chat, or `<digits>@g.us` for a group (10 to 25 digits, no leading zero). A `@lid`, a legacy `<phone>-<time>@g.us` group id or a device-suffixed entry makes the whole file invalid. Listing a group lets the daemon send to everyone in it, so list only groups you mean to write to.
 
 - The daemon re-reads the file on every send, with no cache, so an edit takes effect without a restart.
 - A missing, unreadable or invalid file refuses every send. The error names the problem and never quotes the file.
-- The check runs before any network call. `send_message` checks its `recipient` and `send_reply` checks its `chat_jid`. A group is always refused. A `@lid` chat is allowed only when the device's verified LID-to-phone mapping gives a listed phone JID.
+- The check runs before any network call. `send_message` checks its `recipient` and `send_reply` checks its `chat_jid`. A group is allowed only when the list names that exact group. A `@lid` chat is allowed only when the device's verified LID-to-phone mapping gives a listed phone JID.
 - A refused send returns a tool error saying the recipient is not on the send list.
 - Each attempt is logged to stderr with the tool, the destination JID, whether it was allowed or refused, and the message ID on success. The message text is never logged.
 - `get_status` reports `"send_allowlist": true`.
