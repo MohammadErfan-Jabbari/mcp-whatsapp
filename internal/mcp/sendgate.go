@@ -23,8 +23,8 @@ var sendListToolAccess = map[string]bool{
 // ServerOption configures a read-only server.
 type ServerOption func(*Server)
 
-// WithSendList lets a read-only server send text to the direct chats listed in
-// the file at path (see package sendlist). The file is read again on every
+// WithSendList lets a read-only server send text to the direct chats and groups
+// listed in the file at path (see package sendlist). The file is read again on every
 // send, so an edit takes effect at once. Only a read-only server takes
 // options, because a full-access server already sends anywhere.
 func WithSendList(path string) ServerOption {
@@ -57,9 +57,9 @@ func (r refusal) Error() string { return r.public }
 
 const notOnListText = "recipient is not on the send list"
 
-// authorize returns the phone JID a send to chat reaches when the send list
-// holds it, or a refusal. A group is always refused. A LID chat is admitted
-// only through a verified mapping to a listed phone JID.
+// authorize returns the JID a send to chat reaches when the send list holds it,
+// or a refusal. A group is admitted only when the list names that group. A LID
+// chat is admitted only through a verified mapping to a listed phone JID.
 func (g *sendGate) authorize(ctx context.Context, chat types.JID) (types.JID, error) {
 	set, err := sendlist.Load(g.path)
 	if err != nil {
@@ -74,7 +74,6 @@ func (g *sendGate) authorize(ctx context.Context, chat types.JID) (types.JID, er
 			return types.EmptyJID, refusal{public: notOnListText, detail: "no verified phone number for this LID: " + err.Error()}
 		}
 	case types.GroupServer:
-		return types.EmptyJID, refusal{public: notOnListText, detail: "group chat"}
 	default:
 		return types.EmptyJID, refusal{public: notOnListText, detail: "unsupported chat type " + chat.Server}
 	}

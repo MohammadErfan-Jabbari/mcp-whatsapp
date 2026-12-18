@@ -22,6 +22,7 @@ const (
 	listedJID   = "34600111222@s.whatsapp.net"
 	unlistedJID = "34600999888@s.whatsapp.net"
 	groupJID    = "120363000000000000@g.us"
+	listedGroup = "120363000000000009@g.us"
 	mappedLID   = "100000000000001@lid"
 	unmappedLID = "100000000000002@lid"
 	otherLID    = "100000000000003@lid"
@@ -160,7 +161,8 @@ func TestSendList_RefusesWhatIsNotOnTheList(t *testing.T) {
 	cases := []struct{ name, recipient string }{
 		{"unlisted phone", unlistedJID},
 		{"unlisted bare digits", "34600999888"},
-		{"group", groupJID},
+		{"unlisted group", groupJID},
+		{"legacy group id", "34600111222-1600000000@g.us"},
 		{"lid without a verified mapping", unmappedLID},
 		{"lid mapped to an unlisted phone", otherLID},
 		{"broadcast", "status@broadcast"},
@@ -179,7 +181,7 @@ func TestSendList_RefusesWhatIsNotOnTheList(t *testing.T) {
 	if strings.Contains(logs.String(), messageText) {
 		t.Fatalf("the log holds message text:\n%s", logs)
 	}
-	for _, want := range []string{"refused tool=send_message chat=" + unlistedJID, "refused tool=send_reply chat=" + groupJID, "group chat"} {
+	for _, want := range []string{"refused tool=send_message chat=" + unlistedJID, "refused tool=send_reply chat=" + groupJID, "not on the list"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("log lacks %q:\n%s", want, logs)
 		}
@@ -227,6 +229,28 @@ func TestSendList_AdmitsListedPhonesAndVerifiedLIDs(t *testing.T) {
 	}
 }
 
+func TestSendList_AdmitsAListedGroupAndRefusesAnotherGroup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "list.json")
+	writeList(t, path, listedJID, listedGroup)
+	s, logs := gatedServer(t, offlineClient(t), path)
+
+	out, isErr := callTool(t, s, "send_message", map[string]any{"recipient": listedGroup, "message": messageText})
+	if isErr || !strings.Contains(out, "Not connected to WhatsApp") {
+		t.Fatalf("send_message to the listed group: %q (error %v), want the offline client's answer", out, isErr)
+	}
+	out, isErr = callTool(t, s, "send_reply", map[string]any{"chat_jid": listedGroup, "target_message_id": "a1", "body": messageText})
+	if !isErr || !strings.Contains(out, "not connected") {
+		t.Fatalf("send_reply to the listed group: %q (error %v), want the offline client's error", out, isErr)
+	}
+	out, isErr = callTool(t, s, "send_message", map[string]any{"recipient": groupJID, "message": messageText})
+	assertRefusal(t, out, isErr)
+	for _, want := range []string{"allowed tool=send_message chat=" + listedGroup, "allowed tool=send_reply chat=" + listedGroup, "refused tool=send_message chat=" + groupJID} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, logs)
+		}
+	}
+}
+
 func TestSendList_TicketLogsTheMessageIDOnSuccess(t *testing.T) {
 	logs := &bytes.Buffer{}
 	g := newSendGate("x", fakeLIDs{})
@@ -243,11 +267,13 @@ func TestSendList_MissingOrInvalidFileRefusesEverySend(t *testing.T) {
 	dir := t.TempDir()
 	const secret = "34699887766"
 	cases := map[string]func(path string){
-		"missing":     func(string) {},
-		"not json":    func(p string) { writeRaw(t, p, "contacts "+secret) },
-		"group entry": func(p string) { writeRaw(t, p, `{"contacts":[{"jid":"`+listedJID+`"},{"jid":"`+groupJID+`"}]}`) },
-		"lid entry":   func(p string) { writeRaw(t, p, `{"contacts":[{"jid":"`+listedJID+`"},{"jid":"`+mappedLID+`"}]}`) },
-		"directory":   func(p string) { _ = os.Mkdir(p, 0o700) },
+		"missing":  func(string) {},
+		"not json": func(p string) { writeRaw(t, p, "contacts "+secret) },
+		"legacy group entry": func(p string) {
+			writeRaw(t, p, `{"contacts":[{"jid":"`+listedJID+`"},{"jid":"34600111222-1600000000@g.us"}]}`)
+		},
+		"lid entry": func(p string) { writeRaw(t, p, `{"contacts":[{"jid":"`+listedJID+`"},{"jid":"`+mappedLID+`"}]}`) },
+		"directory": func(p string) { _ = os.Mkdir(p, 0o700) },
 	}
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {

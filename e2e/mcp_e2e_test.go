@@ -139,6 +139,11 @@ func TestHTTP_SendList(t *testing.T) {
 	if res := send(listed); res.IsError || !strings.Contains(res.Text, "Not connected") {
 		t.Fatalf("listed recipient: %+v, want the unpaired daemon's answer", res)
 	}
+	const group = "120363000000000009@g.us"
+	write(listed, group)
+	if res := send(group); res.IsError || !strings.Contains(res.Text, "Not connected") {
+		t.Fatalf("listed group: %+v, want the unpaired daemon's answer", res)
+	}
 	write(unlisted)
 	if res := send(listed); !res.IsError || res.Text != refusal {
 		t.Fatalf("recipient removed from the list: %+v, want %q", res, refusal)

@@ -37,6 +37,23 @@ func TestParse_AcceptsListedPhoneJIDsAndIgnoresOtherFields(t *testing.T) {
 	}
 }
 
+func TestParse_AcceptsAGroupAndKeepsItApartFromPhones(t *testing.T) {
+	group := types.NewJID("120363000000000000", types.GroupServer)
+	set, err := Parse([]byte(`{"contacts":[{"jid":"34600111222@s.whatsapp.net"},{"jid":"120363000000000000@g.us"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set.Len() != 2 || !set.Contains(group) || !set.Contains(phone("34600111222")) {
+		t.Fatalf("Len = %d, want both entries contained", set.Len())
+	}
+	if set.Contains(types.NewJID("120363000000000001", types.GroupServer)) {
+		t.Fatal("an unlisted group contained")
+	}
+	if set.Contains(phone("120363000000000000")) || set.Contains(types.NewJID("120363000000000000", types.HiddenUserServer)) {
+		t.Fatal("a listed group's digits on another server must not match")
+	}
+}
+
 func TestParse_EmptyListIsValidAndContainsNothing(t *testing.T) {
 	set, err := Parse([]byte(`{"contacts":[]}`))
 	if err != nil {
@@ -54,7 +71,13 @@ func TestParse_EmptyListIsValidAndContainsNothing(t *testing.T) {
 func TestParse_InvalidFileIsRejectedWithoutQuotingIt(t *testing.T) {
 	const secret = "34699887766"
 	cases := map[string]string{
-		"group entry":      `{"contacts":[{"jid":"34600111222@s.whatsapp.net"},{"jid":"120363000000000000@g.us"}]}`,
+		"legacy group":     `{"contacts":[{"jid":"` + secret + `-1600000000@g.us"}]}`,
+		"group device":     `{"contacts":[{"jid":"120363000000000000:5@g.us"}]}`,
+		"group non digit":  `{"contacts":[{"jid":"` + secret + `x0000000@g.us"}]}`,
+		"group too short":  `{"contacts":[{"jid":"123456789@g.us"}]}`,
+		"group too long":   `{"contacts":[{"jid":"` + strings.Repeat("1", 26) + `@g.us"}]}`,
+		"group zero lead":  `{"contacts":[{"jid":"0120363000000000000@g.us"}]}`,
+		"empty group":      `{"contacts":[{"jid":"@g.us"}]}`,
 		"lid entry":        `{"contacts":[{"jid":"123456789012345@lid"}]}`,
 		"device suffix":    `{"contacts":[{"jid":"` + secret + `:5@s.whatsapp.net"}]}`,
 		"no server":        `{"contacts":[{"jid":"` + secret + `"}]}`,

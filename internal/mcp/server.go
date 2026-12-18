@@ -50,7 +50,7 @@ func NewReadOnlyServer(c *client.Client, cache pairingCache, labelsEnabled bool,
 
 const readOnlyInstructions = "This server is in read-only mode: tools cannot send messages or mutate the WhatsApp account. Downloads and history requests can still retrieve data and write the local cache. An explicit media download may ask your own phone to re-upload an expired attachment; it never notifies the sender or chat. Pairing remains an operator action through /pair."
 
-const sendListInstructions = " Exception: send_message and send_reply can send text to the direct chats on the operator's send list, and refuse every other recipient, groups included. No other tool sends."
+const sendListInstructions = " Exception: send_message and send_reply can send text to the direct chats and groups on the operator's send list, and refuse every other recipient. No other tool sends."
 
 func newServer(c *client.Client, cache pairingCache, readOnly, labelsEnabled bool, opts ...ServerOption) *Server {
 	s := &Server{client: c, cache: cache, readOnly: readOnly, labelsEnabled: labelsEnabled}
