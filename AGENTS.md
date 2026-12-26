@@ -87,6 +87,9 @@ When adding or changing tool descriptions in `internal/mcp/tools*.go` or `intern
 
 Keep `glama.json` valid against `https://glama.ai/mcp/schemas/server.json` and list the current maintainers. The existing `Sealjay` maintainer metadata matches the other local MCP servers; do not add fields or maintainers without a concrete reason.
 
+Oikos uses this fork of `Sealjay/mcp-whatsapp`. File issues and open pull requests here, not upstream.
+**Merging to `main` deploys to production.** Even a docs-only merge triggers an automatic rebuild of the daemon and CLI and a daemon restart, usually within 20 minutes. Get deployment approval before merging.
+
 ## Git and pull requests
 
 - This repository has no `dev` branch. Start changes from `main` on a feature branch named `feat/<slug>` or `fix-<issue>`, using a worktree under `.claude/worktrees/`.
